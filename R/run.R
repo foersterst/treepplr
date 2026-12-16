@@ -194,23 +194,24 @@ tp_run <- function(
 #' Parse the output of a TreePPL run
 #'
 #' @description
-#' `.parse_output()` parses the output files with [tp_parse_smc()] or
-#' [tp_parse_mcmc()], depending on the inference method. If the model category
-#' has no parser (see `.no_parser_categories`), or the method is neither SMC
-#' nor MCMC, it informs where the output is and returns the file paths.
+#' `.parse_output()` summarises the output of a tree-inference model with
+#' [tp_summarise_trees()], and parses the output of any other model with
+#' [tp_parse_smc()] (SMC and importance sampling) or [tp_parse_mcmc()] (MCMC).
+#' For any other inference method, it tells where the output is and returns the
+#' file paths.
 #'
 #' @param files Paths of the output files.
 #' @param model The model used to compile the sampler. Models that are not in
-#'   [tp_model_library()] (e.g., custom code) are treated as parsable.
+#'   [tp_model_library()] (e.g., custom code) are parsed from the method alone.
 #' @param method The inference method.
 #' @param dir Path to the output directory, shown in the message when no parser
 #'   is available.
 #'
-#' @return A tidy data frame, or `files` if no parser is available.
+#' @return A tidy data frame, a list of tree summaries, or `files` if no parser
+#'   is available.
 #' @noRd
 .parse_output <- function(files, model, method, dir) {
-  model_name <- basename(model)
-  model_name <- gsub("\\.tppl", "", model_name)
+  model_name <- sub("\\.tppl$", "", basename(model))
 
   if (startsWith(model_name, "tree_inference")) {
     cli::cli_warn(c(
@@ -220,19 +221,19 @@ tp_run <- function(
     return(tp_summarise_trees(trees = files, method = "MAP", heights = "median"))
   }
 
-  if (!startsWith(model_name, "tree_inference")) {
-    if (startsWith(method, "smc")) {
-      return(tp_parse_smc(files, model = model, exclude = "tree"))
-    }
-
-    if (startsWith(method, "is")) {
-      return(tp_parse_smc(files, model = model, exclude = "tree"))
-    }
-
-    if (startsWith(method, "mcmc")) {
-      return(tp_parse_mcmc(files, model = model, exclude = "tree"))
-    }
+  if (startsWith(method, "smc") || startsWith(method, "is")) {
+    return(tp_parse_smc(files, model = model, exclude = "tree"))
   }
+
+  if (startsWith(method, "mcmc")) {
+    return(tp_parse_mcmc(files, model = model, exclude = "tree"))
+  }
+
+  cli::cli_inform(c(
+    "No parser is available for the method {.val {method}}.",
+    "i" = "The raw output is in {.file {dir}}."
+  ))
+  invisible(files)
 }
 
 # Printing Methods ------------------------------------------------------------------

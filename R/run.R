@@ -9,18 +9,18 @@
 #'
 #' @param sampler A TreePPL sampler (class `tppls`), produced by [tp_sampler()].
 #' @param data Path to the input data, produced by [tp_data()].
-#' @param ... Runtime options, as `name = value` pairs or a single list (see
-#'   [tp_list()]). See `tp_treeppl_options("runtime")` for all supported
-#'   arguments. Names are written without `--`, and underscores are converted to
-#'   hyphens (e.g., `subsample_size = 10` becomes `--subsample-size 10`).
-#'   Compile options are not allowed here; pass them to [tp_sampler()] instead.
 #' @param dir Path to the directory where the output is saved. If `NULL`, uses
 #'   [tp_tempdir()].
-#' @param out_file_name Name of the output file, without extension. With more
+#' @param filename Name of the output file, without extension. With more
 #'   than one run, the run number is appended (e.g., `out1.json`, `out2.json`).
 #' @param n_runs Number of independent runs of the sampler.
 #' @param n_processes Number of parallel processes used when `n_runs > 1`. It is
 #'   capped at `n_runs`.
+#' @param options Runtime options, as a named list, or `NULL` for none. See
+#'   `tp_treeppl_options("runtime")` for all supported options. Names are
+#'   written without `--`, and underscores are converted to hyphens (e.g.,
+#'   `subsample_size = 10` becomes `--subsample-size 10`). Compile options are
+#'   not allowed here; pass them to [tp_sampler()] instead.
 #' @param verbose Logical. Print a run summary on completion?
 #' @param progress Logical. Show a progress bar while the sampler runs? The
 #'   bar counts the lines that TreePPL writes, so it is exact for SMC and
@@ -30,7 +30,11 @@
 #'   background process per run.
 #'
 #' @details
-#' Previous output files with the same `out_file_name` in `dir` are deleted
+#' Name every argument, as in `tp_run(sampler, data, options = opts)`. An
+#' argument given without a name is matched by its position, so it can go to
+#' `dir` or to `filename` and not to the argument you meant.
+#'
+#' Previous output files with the same `filename` in `dir` are deleted
 #' before running.
 #'
 #' If the model belongs to a category without an available parser (e.g.
@@ -48,22 +52,23 @@
 #' # SMC
 #' sampler <- tp_sampler(model = "coin", method = "smc-bpf")
 #' data_path <- tp_data(data_input = "coin")
-#' result <- tp_run(sampler, data_path, particles = 2000, n_runs = 2)
+#' result <- tp_run(sampler, data_path, n_runs = 2, options = list(particles = 2000))
 #'
-#' # MCMC, with runtime options given as a list
+#' # MCMC, reusing a set of options
+#' opts <- list(iterations = 2000)
 #' sampler <- tp_sampler(model = "coin", method = "mcmc-naive")
-#' result <- tp_run(sampler, data_path, tp_list(iterations = 2000))
+#' result <- tp_run(sampler, data_path, options = opts)
 #' }
 tp_run <- function(
   sampler,
   data,
   dir = NULL,
-  out_file_name = "out",
+  filename = "out",
   n_runs = 1,
   n_processes = 3,
+  options = NULL,
   verbose = TRUE,
-  progress = interactive(),
-  ...
+  progress = interactive()
 ) {
   start <- Sys.time()
 
@@ -72,6 +77,24 @@ tp_run <- function(
   if (!methods::is(sampler, "tpSampler")) {
     cli::cli_abort("{.arg sampler} must be a sampler created by {.fn tp_sampler}.")
   }
+  if (!is.null(dir) && !(is.character(dir) && length(dir) == 1 && !is.na(dir))) {
+    # `dir` comes before `options` in the signature, so it takes an argument
+    # that was given without a name.
+    cli::cli_abort(c(
+      "{.arg dir} must be a single path or {.code NULL}.",
+      if (is.list(dir)) {
+        c("i" = "To give the options of the run, name them: {.code options = }.")
+      }
+    ))
+  }
+  if (!(is.character(filename) && length(filename) == 1 && !is.na(filename))) {
+    cli::cli_abort(c(
+      "{.arg filename} must be a single string.",
+      if (is.list(filename)) {
+        c("i" = "To give the options of the run, name them: {.code options = }.")
+      }
+    ))
+  }
   if (!.is_count(n_runs)) {
     cli::cli_abort("{.arg n_runs} must be a single positive whole number.")
   }
@@ -79,7 +102,7 @@ tp_run <- function(
     cli::cli_abort("{.arg n_processes} must be a single positive whole number.")
   }
 
-  opts <- .list_to_options(tp_list(...))
+  opts <- .list_to_options(options, method = sampler$method)
   if (length(opts$compile) > 0) {
     cli::cli_abort(c(
       "Compile options can't be given to {.fn tp_run}: {.arg {names(opts$compile)}}.",
@@ -88,7 +111,7 @@ tp_run <- function(
   }
 
   dir <- tp_tempdir(dir)
-  output_paths <- .output_paths(dir, out_file_name, n_runs)
+  output_paths <- .output_paths(dir, filename, n_runs)
 
   .run_sampler(
     exe_path = sampler$exe_path,
@@ -188,25 +211,25 @@ tp_run <- function(
 #' Prepare the output files of a TreePPL run
 #'
 #' @description
-#' `.output_paths()` deletes previous output files named after `out_file_name`
+#' `.output_paths()` deletes previous output files named after `filename`
 #' (`<name>.json` or `<name><number>.json`) in `dir`, and returns the paths of
 #' the new output files: `<name>.json` for a single run, or `<name>1.json`, ...,
 #' `<name><n_runs>.json` otherwise. Other files in `dir` are never touched.
 #'
 #' @param dir Path to the output directory, ending with a file separator (as
 #'   returned by [tp_tempdir()]).
-#' @param out_file_name Name of the output file, without extension.
+#' @param filename Name of the output file, without extension.
 #' @param n_runs Number of runs.
 #'
 #' @return A character vector of `n_runs` file paths.
 #' @noRd
-.output_paths <- function(dir, out_file_name, n_runs) {
+.output_paths <- function(dir, filename, n_runs) {
   json_files <- list.files(dir, pattern = "\\.json$", full.names = TRUE)
-  is_stale <- sub("[0-9]*\\.json$", "", basename(json_files)) == out_file_name
+  is_stale <- sub("[0-9]*\\.json$", "", basename(json_files)) == filename
   file.remove(json_files[is_stale])
 
   run_ids <- if (n_runs == 1) "" else seq_len(n_runs)
-  paste0(dir, out_file_name, run_ids, ".json")
+  paste0(dir, filename, run_ids, ".json")
 }
 
 #' Run a sampler and show the progress

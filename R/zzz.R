@@ -1,3 +1,6 @@
+# Help text of `tpplc`, read once per session by .tpplc_help().
+.help_cache <- new.env(parent = emptyenv())
+
 #The goal of this file is to performing task at the loading of the package
 
 ######Version Change ##########

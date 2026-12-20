@@ -18,13 +18,17 @@
 #'   model, and otherwise the string is treated as code.
 #' @param method Inference method to compile the model with. See
 #'   `tp_treeppl_options("methods")` for all supported methods.
+#' @param options Compile options, as a named list, or `NULL` for none. See
+#'   `tp_treeppl_options("compile")` for all supported options. Names are
+#'   written without `--`, and underscores are converted to hyphens (e.g.,
+#'   `incremental_printing = TRUE` becomes `--incremental-printing`). Runtime
+#'   options are not allowed here; pass them to [tp_run()] instead.
 #' @param print Whether to print information about the sampler when it is created.
-#' @param ... Compile options, as `name = value` pairs or a single list (see
-#'   [tp_list()]). See `tp_treeppl_options("compile")` for all supported
-#'   options. Names are written without `--`, and underscores are converted to
-#'   hyphens (e.g., `incremental_printing = TRUE` becomes
-#'   `--incremental-printing`). Runtime options are not allowed here; pass
-#'   them to [tp_run()] instead.
+#'
+#' @details
+#' Name every argument, as in `tp_sampler(model, method, options = opts)`. An
+#' argument given without a name is matched by its position, so it can go to
+#' the wrong argument.
 #'
 #' @return Invisibly, a list of class `tpSampler` with elements:
 #'   * `exe_path`: path to the compiled sampler executable.
@@ -32,7 +36,7 @@
 #'   * `method`: the inference method.
 #'   * `compile_opt`: the compile options used, as a named list.
 #'
-#' @seealso [tp_run()] to run the sampler, [tp_list()] to collect options,
+#' @seealso [tp_run()] to run the sampler,
 #'   [tp_treeppl_options()] for the available methods and options.
 #'
 #' @export
@@ -43,21 +47,20 @@
 #' sampler <- tp_sampler(
 #'   model = "crbd",
 #'   method = "smc-bpf",
-#'   resample = "align",
-#'   prune = TRUE
+#'   options = list(resample = "align", prune = TRUE)
 #' )
 #'
 #' # Your own model file, default method (MCMC)
 #' sampler <- tp_sampler(model = "path/to/my_model.tppl")
 #' }
-tp_sampler <- function(model, method = "mcmc", print = TRUE, ...) {
+tp_sampler <- function(model, method = "mcmc", options = NULL, print = TRUE) {
   if (!is.character(model) || length(model) != 1) {
     cli::cli_abort(
       "{.arg model} must be a single string: a file path, model name or code."
     )
   }
 
-  opts <- .list_to_options(c(list(method = method), tp_list(...)))
+  opts <- .list_to_options(options, extra = list(method = method), method = method)
   if (length(opts$runtime) > 0) {
     cli::cli_abort(c(
       "Runtime options can't be given to {.fn tp_sampler}: {.arg {names(opts$runtime)}}.",
@@ -102,8 +105,9 @@ tp_sampler <- function(model, method = "mcmc", print = TRUE, ...) {
 #' `tp_treeppl_options()` reads the inference methods and options supported by
 #' the TreePPL compiler (`tpplc --help`) and displays them in the console.
 #' Inference methods are passed to the `method` argument of [tp_sampler()],
-#' compile options to the `...` of [tp_sampler()], and runtime options to the
-#' `...` of [tp_run()].
+#' compile options to the `options` argument of [tp_sampler()], and runtime
+#' options to the `options` argument of [tp_run()]. Not every option works
+#' with every method: use `method` to see the ones that do.
 #'
 #' @details
 #' Options are shown in the form accepted by [tp_sampler()] and [tp_run()],
@@ -118,9 +122,14 @@ tp_sampler <- function(model, method = "mcmc", print = TRUE, ...) {
 #'
 #' @param what Which information to show: `"all"` (inference methods, compile
 #'   options and runtime options), `"methods"`, `"compile"` or `"runtime"`.
+#' @param method Show only the options that one inference method accepts, e.g.
+#'   `"smc-bpf"`. If `NULL`, every option is shown. The methods are listed by
+#'   `tp_treeppl_options("methods")`.
 #'
 #' @return A data frame with columns `type` (`"methods"`, `"compile"` or
-#'   `"runtime"`), `argument`, `value` and `description` (invisibly). For
+#'   `"runtime"`), `argument`, `value`, `description` and `applies_to`
+#'   (invisibly). `applies_to` gives the methods that accept the option, or
+#'   `"all"` when every method does. For
 #'   methods, `argument` is the method name (e.g., `"mcmc"`) and `value` is
 #'   `NA`; for options, `argument` is the argument name (e.g.,
 #'   `"subsample_size"`) and `value` the type of value expected: `"integer"`,
@@ -135,7 +144,8 @@ tp_sampler <- function(model, method = "mcmc", print = TRUE, ...) {
 #' opts <- tp_treeppl_options("compile")
 #' opts[grepl("resample", opts$argument), ]
 #' }
-tp_treeppl_options <- function(what = c("all", "methods", "compile", "runtime")) {
+tp_treeppl_options <- function(what = c("all", "methods", "compile", "runtime"),
+                               method = NULL) {
   what <- match.arg(what)
   type <- if (what == "all") names(.option_headers) else what
   opts <- .tpplc_options(type)
@@ -145,13 +155,41 @@ tp_treeppl_options <- function(what = c("all", "methods", "compile", "runtime"))
   opts$argument[is_option] <- gsub("-", "_", sub("^--", "", opts$argument[is_option]))
   opts$value <- ifelse(is_option, .value_type(opts$value), NA_character_)
 
+  by_method <- .method_options()
+  opts$applies_to <- vapply(seq_len(nrow(opts)), function(i) {
+    if (opts$type[i] == "methods") {
+      return(NA_character_)
+    }
+    takes_it <- names(by_method)[vapply(by_method, function(x) opts$argument[i] %in% x, logical(1))]
+    if (length(takes_it) == length(by_method)) "all" else paste(takes_it, collapse = ", ")
+  }, character(1))
+
+  if (!is.null(method)) {
+    if (!is.character(method) || length(method) != 1 || !method %in% names(by_method)) {
+      cli::cli_abort(c(
+        "{.arg method} must be one of {.or {.val {names(by_method)}}}.",
+        x = "You supplied {.val {method}}."
+      ))
+    }
+    keep <- opts$type == "methods" & opts$argument == method |
+      opts$type != "methods" & opts$argument %in% by_method[[method]]
+    opts <- opts[keep, , drop = FALSE]
+  }
+
   for (t in type) {
     section <- opts[opts$type == t, ]
+    if (nrow(section) == 0) {
+      next
+    }
     labels <- section$argument
     if (t != "methods") {
       labels <- paste0(labels, " = <", section$value, ">")
     }
-    cli::cli_h1(.option_headers[[t]])
+    header <- .option_headers[[t]]
+    if (!is.null(method) && t != "methods") {
+      header <- paste0(header, " for method '", method, "'")
+    }
+    cli::cli_h1(header)
     cli::cli_dl(stats::setNames(section$description, cli::col_yellow(labels)))
   }
 
@@ -220,25 +258,118 @@ tp_write_model <- function(model, model_file_name = "tmp_model_file") {
   output_path
 }
 
-#' Separate compile and runtime options
+#' Check the options of a run and split them
 #'
 #' @description
-#' `.list_to_options()` splits a list of options in compile options (`method`
-#' and the compile options listed by `tpplc`) and remaining options, which are
-#' assumed to be runtime options. Names may use underscores or hyphens
-#' (`no_early_stop` or `no-early-stop`) and are kept as given. If an option is
-#' not valid, `tpplc` will complain.
+#' `.list_to_options()` checks that `options` is a named list, that every name
+#' is an option of `tpplc`, and, when `method` is given, that the method
+#' accepts it. It then splits the options into the ones used to compile a
+#' sampler and the ones used to run it.
 #'
-#' @param user_list A named list of options.
+#' @param options The options given by the user, as a named list, or `NULL`.
+#' @param extra Options added by the function itself, such as the method.
+#' @param method The inference method the options are used with. When given,
+#'   every option is checked against the methods that accept it.
+#' @param call The calling environment, for the error message.
 #'
-#' @return A list with elements `compile` and `runtime`.
+#' @return A list with two named lists: `compile` and `runtime`.
 #' @noRd
-.list_to_options <- function(user_list) {
-  compile_flags <- .tpplc_options("compile")$argument
-  user_flags <- gsub("_", "-", names(user_list))
-  is_compile <- user_flags %in% c("method", sub("^--", "", compile_flags))
+.list_to_options <- function(options, extra = NULL, method = NULL,
+                             call = parent.frame()) {
+  if (is.null(options)) {
+    options <- list()
+  }
+  if (!is.list(options) || is.data.frame(options)) {
+    cli::cli_abort(
+      "{.arg options} must be a named list or {.code NULL}.",
+      call = call
+    )
+  }
+  if (length(options) > 0 &&
+    (is.null(names(options)) || !all(nzchar(names(options))))) {
+    cli::cli_abort(c(
+      "Every option in {.arg options} must have a name.",
+      "i" = "Options are named after the {.code tpplc} flags; see {.fn tp_treeppl_options}."
+    ), call = call)
+  }
 
+  user_list <- c(extra, options)
+  known <- .tpplc_options(c("compile", "runtime"))
+  compile_flags <- sub("^--", "", known$argument[known$type == "compile"])
+  user_flags <- gsub("_", "-", names(user_list))
+
+  unknown <- names(user_list)[!user_flags %in% c("method", sub("^--", "", known$argument))]
+  if (length(unknown) > 0) {
+    close_match <- unique(unlist(lapply(
+      gsub("_", "-", unknown),
+      function(x) agrep(x, sub("^--", "", known$argument), max.distance = 0.3, value = TRUE)
+    )))
+    cli::cli_abort(c(
+      "Unknown option{?s}: {.field {unknown}}.",
+      if (length(close_match) > 0) {
+        c("i" = "Did you mean {.field {gsub('-', '_', close_match)}}?")
+      },
+      "i" = "See {.fn tp_treeppl_options} for every option."
+    ), call = call)
+  }
+
+  if (!is.null(method)) {
+    accepted <- .method_options()[[method]]
+    wrong <- setdiff(gsub("-", "_", user_flags), c("method", accepted))
+    if (length(wrong) > 0) {
+      cli::cli_abort(c(
+        "Method {.val {method}} does not accept the option{?s} {.field {wrong}}.",
+        "i" = "It accepts {.field {accepted}}.",
+        "i" = "See {.code tp_treeppl_options(method = \"{method}\")}."
+      ), call = call)
+    }
+  }
+
+  is_compile <- user_flags %in% c("method", compile_flags)
   list(compile = user_list[is_compile], runtime = user_list[!is_compile])
+}
+
+#' Options that each inference method accepts
+#'
+#' @description
+#' `.method_options()` reads the `Usage:` block of `tpplc --help`, which gives
+#' one line per inference method with the options that the method accepts. The
+#' options that no line names (e.g. `seed` and `sweeps`) work with every
+#' method, so they are added to all of them.
+#'
+#' @param help The lines of `tpplc --help`. Read when not given.
+#'
+#' @return A named list, one element per method, each a character vector of
+#'   option names in the form used by [tp_sampler()] and [tp_run()]
+#'   (underscores, no `--`).
+#' @noRd
+.method_options <- function(help = NULL) {
+  if (is.null(help)) {
+    help <- .tpplc_help()
+  }
+
+  first <- match("Usage:", help) + 1
+  last <- first + match("", help[-seq_len(first)], nomatch = length(help)) - 1
+  lines <- help[first:last]
+  lines <- lines[nzchar(lines)]
+
+  flags_of <- function(line) {
+    flags <- regmatches(line, gregexpr("--[a-z-]+", line))[[1]]
+    setdiff(flags, "--method")
+  }
+  per_method <- lapply(lines, flags_of)
+  names(per_method) <- vapply(lines, function(line) {
+    if (grepl("--method", line)) sub(".*--method ([a-z-]+).*", "\\1", line) else NA_character_
+  }, character(1))
+  per_method <- per_method[!is.na(names(per_method))]
+
+  # Options named in no line work with every method.
+  known <- .tpplc_options(c("compile", "runtime"))$argument
+  always <- setdiff(known, unlist(per_method, use.names = FALSE))
+
+  lapply(per_method, function(flags) {
+    gsub("-", "_", sub("^--", "", sort(c(flags, always))))
+  })
 }
 
 #' Convert options to command-line flags
@@ -330,6 +461,25 @@ tp_write_model <- function(model, model_file_name = "tmp_model_file") {
   ))
 }
 
+#' The help text of `tpplc`
+#'
+#' @description
+#' `.tpplc_help()` returns the lines of `tpplc --help`. The call takes about a
+#' third of a second, and the text does not change while R runs, so the lines
+#' are kept for the rest of the session. They are read again when the path to
+#' `tpplc` changes.
+#'
+#' @return A character vector with the lines of the help text.
+#' @noRd
+.tpplc_help <- function() {
+  path <- tp_installing_treeppl()
+  if (!identical(.help_cache$path, path)) {
+    .help_cache$path <- path
+    .help_cache$lines <- trimws(.tpplc("--help", stdout = TRUE))
+  }
+  .help_cache$lines
+}
+
 #' TreePPL inference methods and options as a data frame
 #'
 #' @description
@@ -346,7 +496,7 @@ tp_write_model <- function(model, model_file_name = "tmp_model_file") {
 #' @noRd
 .tpplc_options <- function(type = names(.option_headers)) {
   type <- match.arg(type, several.ok = TRUE)
-  help <- trimws(.tpplc("--help", stdout = TRUE))
+  help <- .tpplc_help()
 
   sections <- lapply(type, function(t) {
     header <- paste0(.option_headers[[t]], ":")

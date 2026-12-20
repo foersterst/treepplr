@@ -8,12 +8,12 @@ tp_run(
   sampler,
   data,
   dir = NULL,
-  out_file_name = "out",
+  filename = "out",
   n_runs = 1,
   n_processes = 3,
+  options = NULL,
   verbose = TRUE,
-  progress = interactive(),
-  ...
+  progress = interactive()
 )
 }
 \arguments{
@@ -24,13 +24,19 @@ tp_run(
 \item{dir}{Path to the directory where the output is saved. If \code{NULL}, uses
 \code{\link[=tp_tempdir]{tp_tempdir()}}.}
 
-\item{out_file_name}{Name of the output file, without extension. With more
+\item{filename}{Name of the output file, without extension. With more
 than one run, the run number is appended (e.g., \code{out1.json}, \code{out2.json}).}
 
 \item{n_runs}{Number of independent runs of the sampler.}
 
 \item{n_processes}{Number of parallel processes used when \code{n_runs > 1}. It is
 capped at \code{n_runs}.}
+
+\item{options}{Runtime options, as a named list, or \code{NULL} for none. See
+\code{tp_treeppl_options("runtime")} for all supported options. Names are
+written without \verb{--}, and underscores are converted to hyphens (e.g.,
+\code{subsample_size = 10} becomes \verb{--subsample-size 10}). Compile options are
+not allowed here; pass them to \code{\link[=tp_sampler]{tp_sampler()}} instead.}
 
 \item{verbose}{Logical. Print a run summary on completion?}
 
@@ -40,12 +46,6 @@ importance sampling (one line per sweep), and for MCMC compiled with
 \code{incremental_printing = TRUE} (one line per iteration). In the other
 cases a spinner shows the runs that are complete. Progress needs one
 background process per run.}
-
-\item{...}{Runtime options, as \code{name = value} pairs or a single list (see
-\code{\link[=tp_list]{tp_list()}}). See \code{tp_treeppl_options("runtime")} for all supported
-arguments. Names are written without \verb{--}, and underscores are converted to
-hyphens (e.g., \code{subsample_size = 10} becomes \verb{--subsample-size 10}).
-Compile options are not allowed here; pass them to \code{\link[=tp_sampler]{tp_sampler()}} instead.}
 }
 \value{
 If a parser is available, a workable R object (usually a tidy data frame,
@@ -57,7 +57,11 @@ raw JSON output to disk, prints a run summary and, when a parser is available
 for the model/method combination, imports the output to the current R session.
 }
 \details{
-Previous output files with the same \code{out_file_name} in \code{dir} are deleted
+Name every argument, as in \code{tp_run(sampler, data, options = opts)}. An
+argument given without a name is matched by its position, so it can go to
+\code{dir} or to \code{filename} and not to the argument you meant.
+
+Previous output files with the same \code{filename} in \code{dir} are deleted
 before running.
 
 If the model belongs to a category without an available parser (e.g.
@@ -70,10 +74,11 @@ the output directory and the paths of the raw output files are returned.
 # SMC
 sampler <- tp_sampler(model = "coin", method = "smc-bpf")
 data_path <- tp_data(data_input = "coin")
-result <- tp_run(sampler, data_path, particles = 2000, n_runs = 2)
+result <- tp_run(sampler, data_path, n_runs = 2, options = list(particles = 2000))
 
-# MCMC, with runtime options given as a list
+# MCMC, reusing a set of options
+opts <- list(iterations = 2000)
 sampler <- tp_sampler(model = "coin", method = "mcmc-naive")
-result <- tp_run(sampler, data_path, tp_list(iterations = 2000))
+result <- tp_run(sampler, data_path, options = opts)
 }
 }

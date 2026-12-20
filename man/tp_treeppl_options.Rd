@@ -4,15 +4,24 @@
 \alias{tp_treeppl_options}
 \title{TreePPL compiler options}
 \usage{
-tp_treeppl_options(what = c("all", "methods", "compile", "runtime"))
+tp_treeppl_options(
+  what = c("all", "methods", "compile", "runtime"),
+  method = NULL
+)
 }
 \arguments{
 \item{what}{Which information to show: \code{"all"} (inference methods, compile
 options and runtime options), \code{"methods"}, \code{"compile"} or \code{"runtime"}.}
+
+\item{method}{Show only the options that one inference method accepts, e.g.
+\code{"smc-bpf"}. If \code{NULL}, every option is shown. The methods are listed by
+\code{tp_treeppl_options("methods")}.}
 }
 \value{
 A data frame with columns \code{type} (\code{"methods"}, \code{"compile"} or
-\code{"runtime"}), \code{argument}, \code{value} and \code{description} (invisibly). For
+\code{"runtime"}), \code{argument}, \code{value}, \code{description} and \code{applies_to}
+(invisibly). \code{applies_to} gives the methods that accept the option, or
+\code{"all"} when every method does. For
 methods, \code{argument} is the method name (e.g., \code{"mcmc"}) and \code{value} is
 \code{NA}; for options, \code{argument} is the argument name (e.g.,
 \code{"subsample_size"}) and \code{value} the type of value expected: \code{"integer"},
@@ -22,8 +31,9 @@ methods, \code{argument} is the method name (e.g., \code{"mcmc"}) and \code{valu
 \code{tp_treeppl_options()} reads the inference methods and options supported by
 the TreePPL compiler (\code{tpplc --help}) and displays them in the console.
 Inference methods are passed to the \code{method} argument of \code{\link[=tp_sampler]{tp_sampler()}},
-compile options to the \code{...} of \code{\link[=tp_sampler]{tp_sampler()}}, and runtime options to the
-\code{...} of \code{\link[=tp_run]{tp_run()}}.
+compile options to the \code{options} argument of \code{\link[=tp_sampler]{tp_sampler()}}, and runtime
+options to the \code{options} argument of \code{\link[=tp_run]{tp_run()}}. Not every option works
+with every method: use \code{method} to see the ones that do.
 }
 \details{
 Options are shown in the form accepted by \code{\link[=tp_sampler]{tp_sampler()}} and \code{\link[=tp_run]{tp_run()}},

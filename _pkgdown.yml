@@ -39,7 +39,6 @@ reference:
   contents:
   - tp_sampler
   - tp_run
-  - tp_list
 - title: Reading output
   contents:
   - tp_parse_smc

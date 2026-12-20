@@ -4,7 +4,7 @@
 \alias{tp_sampler}
 \title{Build a TreePPL sampler for a given model and inference method}
 \usage{
-tp_sampler(model, method = "mcmc", print = TRUE, ...)
+tp_sampler(model, method = "mcmc", options = NULL, print = TRUE)
 }
 \arguments{
 \item{model}{One of three options:
@@ -21,14 +21,13 @@ model, and otherwise the string is treated as code.}
 \item{method}{Inference method to compile the model with. See
 \code{tp_treeppl_options("methods")} for all supported methods.}
 
-\item{print}{Whether to print information about the sampler when it is created.}
+\item{options}{Compile options, as a named list, or \code{NULL} for none. See
+\code{tp_treeppl_options("compile")} for all supported options. Names are
+written without \verb{--}, and underscores are converted to hyphens (e.g.,
+\code{incremental_printing = TRUE} becomes \code{--incremental-printing}). Runtime
+options are not allowed here; pass them to \code{\link[=tp_run]{tp_run()}} instead.}
 
-\item{...}{Compile options, as \code{name = value} pairs or a single list (see
-\code{\link[=tp_list]{tp_list()}}). See \code{tp_treeppl_options("compile")} for all supported
-options. Names are written without \verb{--}, and underscores are converted to
-hyphens (e.g., \code{incremental_printing = TRUE} becomes
-\code{--incremental-printing}). Runtime options are not allowed here; pass
-them to \code{\link[=tp_run]{tp_run()}} instead.}
+\item{print}{Whether to print information about the sampler when it is created.}
 }
 \value{
 Invisibly, a list of class \code{tpSampler} with elements:
@@ -45,14 +44,18 @@ and returns a sampler that can be run with \code{\link[=tp_run]{tp_run()}}. The 
 compiled once; the sampler can then be run many times, with different data
 or runtime options, without compiling again.
 }
+\details{
+Name every argument, as in \code{tp_sampler(model, method, options = opts)}. An
+argument given without a name is matched by its position, so it can go to
+the wrong argument.
+}
 \examples{
 \dontrun{
 # Library model, SMC with aligned resampling and pruning
 sampler <- tp_sampler(
   model = "crbd",
   method = "smc-bpf",
-  resample = "align",
-  prune = TRUE
+  options = list(resample = "align", prune = TRUE)
 )
 
 # Your own model file, default method (MCMC)
@@ -60,6 +63,6 @@ sampler <- tp_sampler(model = "path/to/my_model.tppl")
 }
 }
 \seealso{
-\code{\link[=tp_run]{tp_run()}} to run the sampler, \code{\link[=tp_list]{tp_list()}} to collect options,
+\code{\link[=tp_run]{tp_run()}} to run the sampler,
 \code{\link[=tp_treeppl_options]{tp_treeppl_options()}} for the available methods and options.
 }

@@ -12,6 +12,7 @@ tp_run(
   n_runs = 1,
   n_processes = 3,
   verbose = TRUE,
+  progress = interactive(),
   ...
 )
 }
@@ -32,6 +33,13 @@ than one run, the run number is appended (e.g., \code{out1.json}, \code{out2.jso
 capped at \code{n_runs}.}
 
 \item{verbose}{Logical. Print a run summary on completion?}
+
+\item{progress}{Logical. Show a progress bar while the sampler runs? The
+bar counts the lines that TreePPL writes, so it is exact for SMC and
+importance sampling (one line per sweep), and for MCMC compiled with
+\code{incremental_printing = TRUE} (one line per iteration). In the other
+cases a spinner shows the runs that are complete. Progress needs one
+background process per run.}
 
 \item{...}{Runtime options, as \code{name = value} pairs or a single list (see
 \code{\link[=tp_list]{tp_list()}}). See \code{tp_treeppl_options("runtime")} for all supported

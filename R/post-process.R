@@ -411,7 +411,147 @@ tp_summarise_trees <- function(
   out
 }
 
+#' Summarise the posterior of a TreePPL run
+#'
+#' @description
+#' `tp_summary()` summarises the samples of a TreePPL run and reports the
+#' diagnostics that apply to the inference method. It takes the parsed output
+#' of [tp_parse_mcmc()] or [tp_parse_smc()] and returns one row per parameter.
+#'
+#' @details
+#' **MCMC.** The summary comes from [posterior::summarise_draws()]. Each run
+#' becomes a chain. The columns are the mean, the median, the standard
+#' deviation (`sd`), the median absolute deviation (`mad`), the 5% and 95%
+#' quantiles, `rhat`, `ess_bulk`, `ess_tail` and `mcse_mean`. `rhat` compares
+#' the runs with each other. A value near 1 shows that the runs agree. With
+#' one run only, `rhat` compares the two halves of that run, which is weaker
+#' evidence.
+#'
+#' **SMC and importance sampling.** The statistics use the `norm_weight`
+#' column, so each particle counts in proportion to its weight. See the
+#' section "Weighted statistics" below.
+#'
+#' The diagnostics are computed from the normalised `norm_weight` column, as
+#' in Martino et al. (2016): the effective sample size of a set of weights is
+#' \eqn{1 / \sum w_i^2}, the number of equal weights that hold the same
+#' information.
+#'
+#' * **Useful particles**: the number of particles in `draws`. Particles with
+#'   a weight that is not finite are already left out by [tp_parse_smc()].
+#' * **Distinct particles**: the number of distinct sets of parameter values.
+#'   Resampling makes copies of the particles with a large weight, so this is
+#'   smaller than the number of useful particles. The copies share one
+#'   ancestor and hold one value.
+#' * **ESS sweeps**: the effective sample size of the sweeps. The weight of a
+#'   sweep is the sum of the weights of its particles. It shows how many
+#'   sweeps take part in the result.
+#' * **ESS particles**: the effective sample size of the distinct particles.
+#'   The weights of the copies of a particle are added together first, so
+#'   copies do not count more than once.
+#' * **Normalizing constant**: the mean, the median, the standard deviation,
+#'   the variance and the span (largest minus smallest) of `norm_constant`
+#'   across the sweeps. `norm_constant` holds the estimate of the log marginal
+#'   likelihood of each sweep (log Z, or log p(Y), in the literature), so the
+#'   values are in log units. Bayes factors are differences of
+#'   `norm_constant`.
+#'
+#' Read these numbers with care. SMC resamples the particles before it writes
+#' the output, which makes the weights of one sweep equal. A measure computed
+#' from such weights can show the resampling and not the quality of the
+#' sample.
+#'
+#' @references
+#' Martino, L., Elvira, V., & Louzada, F. (2016). Alternative effective sample
+#' size measures for importance sampling. *2016 IEEE Statistical Signal
+#' Processing Workshop (SSP)*, 1-5. \doi{10.1109/SSP.2016.7551765}
+#'
+#' @section Weighted statistics:
+#' The weights are `norm_weight`, written here as \eqn{w_i}, and the sampled
+#' values as \eqn{x_i}. Values and weights that are not finite, and weights
+#' that are zero, are left out first.
+#'
+#' * **mean**: \eqn{\sum w_i x_i / \sum w_i}.
+#' * **sd**: the square root of \eqn{\sum w_i (x_i - mean)^2 / \sum w_i}.
+#'   This is the population form. [stats::sd()], used for MCMC, divides by
+#'   \eqn{n - 1} instead. The two differ by the factor
+#'   \eqn{\sqrt{n / (n - 1)}}, which is very small for the usual number of
+#'   particles.
+#' * **median, q5, q95**: the values are sorted, the weights are normalised,
+#'   and the quantile is interpolated from the cumulative weight
+#'   \eqn{\sum_{j \le i} w_j - w_i / 2}. This is the weighted form of the
+#'   usual rule. It can differ from [stats::quantile()] on an equivalent
+#'   unweighted sample by about one spacing between neighbour values.
+#' * **mad**: \eqn{1.4826} times the weighted median of
+#'   \eqn{|x_i - median|}, as in [stats::mad()].
+#'
+#' All of these are exact for the weighted sample. They do not say how good
+#' that sample is.
+#'
+#' Columns that are not numeric (e.g. trees) are not summarised. Use
+#' [tp_summarise_trees()] for trees.
+#'
+#' @param draws The samples of a TreePPL run: a data frame from
+#'   [tp_parse_mcmc()] or [tp_parse_smc()].
+#' @param method The inference method: `"mcmc"`, `"smc"` or `"is"`. If `NULL`,
+#'   the method comes from the columns of `draws`. MCMC output has the columns
+#'   `run` and `iteration`. SMC and importance sampling output have the same
+#'   columns, so weighted output becomes `"smc"`. Give `method = "is"` for the
+#'   output of an importance sampling run.
+#'
+#' @return A tibble of class `tpSummary`, with one row per parameter. The
+#'   diagnostics are attached to it and are shown when the object is printed.
+#'
+#' @seealso [tp_parse_mcmc()] and [tp_parse_smc()], which make `draws`, and
+#'   [tp_summarise_trees()] for the trees of a tree-inference run.
+#'
+#' @export
+#'
+#' @examples
+#' \dontrun{
+#' # MCMC
+#' sampler <- tp_sampler(model = "coin", method = "mcmc")
+#' data_path <- tp_data(model = "coin", data = list(coinflips = c(TRUE, FALSE)))
+#' draws <- tp_run(sampler, data_path, n_runs = 4, iterations = 5000)
+#' tp_summary(draws)
+#'
+#' # Importance sampling
+#' sampler <- tp_sampler(model = "coin", method = "is")
+#' draws <- tp_run(sampler, data_path, sweeps = 20, particles = 1000)
+#' tp_summary(draws, method = "is")
+#' }
+tp_summary <- function(draws, method = NULL) {
+  if (!is.data.frame(draws)) {
+    cli::cli_abort(c(
+      "{.arg draws} must be a data frame.",
+      "i" = "Use {.fn tp_parse_mcmc} or {.fn tp_parse_smc} to make one."
+    ))
+  }
+  if (nrow(draws) == 0) {
+    cli::cli_abort("{.arg draws} has no rows.")
+  }
+  if (is.null(method)) {
+    method <- if (all(c("run", "iteration") %in% names(draws))) "mcmc" else "smc"
+  }
+  method <- match.arg(method, c("mcmc", "smc", "is"))
+
+  needed <- if (method == "mcmc") {
+    c("run", "iteration")
+  } else {
+    c("sweep", "log_weight", "norm_constant", "norm_weight")
+  }
+  missing <- setdiff(needed, names(draws))
+  if (length(missing) > 0) {
+    cli::cli_abort(c(
+      "{.arg draws} has no column{?s} {.field {missing}}.",
+      "i" = "{.val {method}} output is made by {.fn {if (method == 'mcmc') 'tp_parse_mcmc' else 'tp_parse_smc'}}."
+    ))
+  }
+
+  if (method == "mcmc") .summary_mcmc(draws) else .summary_weighted(draws, method)
+}
+
 # Helper Functions ------------------------------------------------------------------
+
 
 #' Weighted mean, median and HPD interval of a set of ages
 #'
@@ -571,6 +711,26 @@ tp_summarise_trees <- function(
   }
 }
 
+#' Effective sample size of a set of weights
+#'
+#' @description
+#' `.ess_weights()` gives \eqn{1 / \sum w_i^2} for weights that add up to 1,
+#' which is the number of equal weights that hold the same information
+#' (Martino et al. 2016). Weights that are not finite are left out.
+#'
+#' @param weight Numeric vector of weights. They are normalised first.
+#'
+#' @return A single number, or `NA` when no weight can be used.
+#' @noRd
+.ess_weights <- function(weight) {
+  weight <- weight[is.finite(weight) & weight > 0]
+  if (length(weight) == 0) {
+    return(NA_real_)
+  }
+  weight <- weight / sum(weight)
+  1 / sum(weight^2)
+}
+
 #' Remove fields from TreePPL output lines before they are parsed
 #'
 #' Each field in `exclude` is removed wherever it appears, whatever its value:
@@ -644,6 +804,18 @@ tp_summarise_trees <- function(
     )
   })
   unlist(expanded, recursive = FALSE)
+}
+
+#' Format a number for the diagnostics block
+#'
+#' @param x A single number.
+#' @param digits Number of decimal places.
+#'
+#' @return The rounded number as a string, or `"not available"` when `x` is not
+#'   finite.
+#' @noRd
+.format_number <- function(x, digits = 2) {
+  if (is.finite(x)) format(round(x, digits)) else "not available"
 }
 
 #' Text of the `model function` body, between its `{` and matching `}`
@@ -786,6 +958,24 @@ tp_summarise_trees <- function(
 
   names(df)[match(x_cols, names(df))] <- par_names
   df
+}
+
+#' Find the parameter columns of a set of samples
+#'
+#' @param draws The samples of a TreePPL run.
+#' @param meta Names of the columns that describe the run, not a parameter.
+#'
+#' @return The names of the numeric columns that hold a parameter. List
+#'   columns, such as trees, are left out.
+#' @noRd
+.parameter_columns <- function(draws, meta) {
+  cols <- setdiff(names(draws), meta)
+  keep <- vapply(
+    draws[cols],
+    function(x) is.numeric(x) && !is.list(x),
+    logical(1)
+  )
+  cols[keep]
 }
 
 #' Build an ape::phylo tree from tree parts, using their own node ages
@@ -1082,6 +1272,56 @@ tp_summarise_trees <- function(
   gsub(paste0(key, arr, "\\s*,?"), "", lines, perl = TRUE)
 }
 
+#' Summarise the samples of an MCMC run
+#'
+#' @description
+#' `.summary_mcmc()` gives the samples to [posterior::summarise_draws()], with
+#' each run as a chain.
+#'
+#' @param draws The samples of an MCMC run, from [tp_parse_mcmc()].
+#'
+#' @return A `tpSummary` object.
+#' @noRd
+.summary_mcmc <- function(draws) {
+  pars <- .parameter_columns(draws, c("run", "iteration"))
+  if (length(pars) == 0) {
+    cli::cli_abort("{.arg draws} has no numeric parameter column to summarise.")
+  }
+
+  per_run <- table(draws$run)
+  if (length(unique(per_run)) > 1) {
+    cli::cli_abort(c(
+      "The runs have a different number of iterations: {.val {as.integer(per_run)}}.",
+      "i" = "Summarise the runs one at a time."
+    ))
+  }
+
+  x <- draws[pars]
+  x$.chain <- draws$run
+  x$.iteration <- draws$iteration
+  x$.draw <- seq_len(nrow(draws))
+
+  out <- posterior::summarise_draws(
+    posterior::as_draws_df(x),
+    posterior::default_summary_measures(),
+    posterior::default_convergence_measures(),
+    "mcse_mean"
+  )
+  names(out)[1] <- "parameter"
+  out$mcse_ratio <- out$mcse_mean / out$sd
+
+  structure(
+    out,
+    class = c("tpSummary", class(out)),
+    method = "mcmc",
+    dropped = setdiff(names(draws), c("run", "iteration", pars)),
+    diagnostics = list(
+      runs = length(per_run),
+      iterations = as.integer(per_run[1])
+    )
+  )
+}
+
 #' Build the summary tree for the topology of tree `i`
 #'
 #' Node ages are the weighted mean or median (`heights`) age of each clade
@@ -1137,6 +1377,82 @@ tp_summarise_trees <- function(
     n_trees = as.integer(stats["n", ])
   )
   list(tree = tree, nodes = nodes)
+}
+
+#' Summarise the samples of an SMC or importance sampling run
+#'
+#' @description
+#' `.summary_weighted()` summarises the parameters with the normalised weights
+#' of the particles, and computes the diagnostics of the run: the number of
+#' distinct particles, the effective sample size of the sweeps and of the
+#' distinct particles, and the spread of `norm_constant`. See the details of
+#' [tp_summary()].
+#'
+#' @param draws The samples of an SMC or importance sampling run, from
+#'   [tp_parse_smc()].
+#' @param method `"smc"` or `"is"`.
+#'
+#' @return A `tpSummary` object.
+#' @noRd
+.summary_weighted <- function(draws, method) {
+  meta <- c("sweep", "particle", "log_weight", "norm_constant", "norm_weight")
+  pars <- .parameter_columns(draws, meta)
+  if (length(pars) == 0) {
+    cli::cli_abort("{.arg draws} has no numeric parameter column to summarise.")
+  }
+
+  # Work with row numbers, not with pieces of the data frame, to keep large
+  # outputs out of memory twice.
+  rows <- split(seq_len(nrow(draws)), draws$sweep)
+
+  norm_constant <- vapply(rows, function(i) draws$norm_constant[i[1]], numeric(1))
+  norm_constant <- norm_constant[is.finite(norm_constant)]
+
+  weight <- draws$norm_weight / sum(draws$norm_weight)
+  sweep_weight <- vapply(rows, function(i) sum(weight[i]), numeric(1))
+  unique_weight <- .unique_weights(draws, pars, weight)
+
+  stats <- t(vapply(
+    draws[pars],
+    .weighted_stats,
+    numeric(6),
+    weight = draws$norm_weight
+  ))
+
+  structure(
+    tibble::tibble(
+      parameter = pars,
+      mean = stats[, 1],
+      median = stats[, 2],
+      sd = stats[, 3],
+      mad = stats[, 4],
+      q5 = stats[, 5],
+      q95 = stats[, 6]
+    ),
+    class = c("tpSummary", "tbl_df", "tbl", "data.frame"),
+    method = method,
+    dropped = setdiff(names(draws), c(meta, pars)),
+    diagnostics = list(
+      sweeps = length(rows),
+      particles = nrow(draws),
+      distinct_particles = length(unique_weight),
+      ess_sweeps = .ess_weights(sweep_weight),
+      ess_particles = .ess_weights(unique_weight),
+      norm_constant_mean = mean(norm_constant),
+      norm_constant_median = stats::median(norm_constant),
+      norm_constant_sd = if (length(norm_constant) > 1) {
+        stats::sd(norm_constant)
+      } else {
+        NA_real_
+      },
+      norm_constant_var = if (length(norm_constant) > 1) {
+        stats::var(norm_constant)
+      } else {
+        NA_real_
+      },
+      norm_constant_range = diff(range(norm_constant))
+    )
+  )
 }
 
 #' Tip labels for the trees: `tip_labels`, or "1", "2", ... (the tip index)
@@ -1249,6 +1565,30 @@ tp_summarise_trees <- function(
   )
 }
 
+#' Weights of the distinct particles
+#'
+#' @description
+#' `.unique_weights()` adds up the weights of the particles that have the same
+#' parameter values. Resampling makes copies of a particle, so the copies
+#' share one ancestor and hold one value. The result therefore has one weight
+#' per distinct particle.
+#'
+#' @param draws The samples of an SMC or importance sampling run.
+#' @param pars Names of the parameter columns.
+#' @param weight Numeric vector with the weight of each row.
+#'
+#' @return A numeric vector of weights, one per distinct set of parameter
+#'   values.
+#' @noRd
+.unique_weights <- function(draws, pars, weight) {
+  grouped <- dplyr::summarise(
+    tibble::tibble(draws[pars], .weight = weight),
+    .weight = sum(.data$.weight),
+    .by = dplyr::all_of(pars)
+  )
+  grouped$.weight
+}
+
 #' A name for one returned value: the variable, the argument of a one-argument
 #' call, or `x<i>` for anything else
 #' @noRd
@@ -1264,4 +1604,129 @@ tp_summarise_trees <- function(
     return(sub(call, "\\1", item, perl = TRUE))
   }
   paste0("x", i)
+}
+
+#' Quantiles of weighted values
+#'
+#' @description
+#' `.weighted_quantile()` interpolates the quantiles from the cumulative
+#' weights of the sorted values.
+#'
+#' @param x Numeric vector of values, finite.
+#' @param weight Numeric vector of weights, finite and larger than zero.
+#' @param probs Numeric vector of probabilities.
+#'
+#' @return A numeric vector, as long as `probs`.
+#' @noRd
+.weighted_quantile <- function(x, weight, probs) {
+  o <- order(x)
+  x <- x[o]
+  weight <- weight[o] / sum(weight)
+  stats::approx(
+    x = cumsum(weight) - 0.5 * weight,
+    y = x,
+    xout = probs,
+    rule = 2,
+    ties = "ordered"
+  )$y
+}
+
+#' Statistics of a weighted parameter
+#'
+#' @param value Numeric vector with the sampled values of one parameter.
+#' @param weight Numeric vector with the weight of each value.
+#'
+#' @return A numeric vector of six values: the mean, the median, the standard
+#'   deviation, the median absolute deviation, and the 5% and 95% quantiles.
+#'   All are `NA` when no value can be used.
+#' @noRd
+.weighted_stats <- function(value, weight) {
+  keep <- is.finite(value) & is.finite(weight) & weight > 0
+  value <- value[keep]
+  weight <- weight[keep]
+  if (length(value) == 0) {
+    return(rep(NA_real_, 6))
+  }
+
+  mean <- sum(weight * value) / sum(weight)
+  sd <- sqrt(sum(weight * (value - mean)^2) / sum(weight))
+  median <- .weighted_quantile(value, weight, 0.5)
+  mad <- 1.4826 * .weighted_quantile(abs(value - median), weight, 0.5)
+  quantiles <- .weighted_quantile(value, weight, c(0.05, 0.95))
+
+  c(mean, median, sd, mad, quantiles[1], quantiles[2])
+}
+
+# Printing Methods ------------------------------------------------------------------
+
+#' Print the summary of a TreePPL run
+#'
+#' Console method for objects returned by [tp_summary()]. It shows the summary
+#' of the parameters. For SMC and importance sampling it also shows the
+#' diagnostics of the run. MCMC needs no such block, because its diagnostics
+#' are columns of the table.
+#'
+#' @param x An object of class `tpSummary`.
+#' @param ... Not used; present for compatibility with [print()].
+#'
+#' @return `x`, invisibly.
+#'
+#' @keywords internal
+#'
+#' @export
+print.tpSummary <- function(x, ...) {
+  diagnostics <- attr(x, "diagnostics")
+  method <- attr(x, "method")
+
+  cli::cli_h1("Posterior summary ({toupper(method)})")
+  print(tibble::as_tibble(x))
+
+  # MCMC needs no diagnostics block: the diagnostics are columns of the table.
+  if (method == "mcmc") {
+    if (length(attr(x, "dropped")) > 0) {
+      cli::cli_dl(c("Not summarised" = "{.val {attr(x, 'dropped')}}"))
+    }
+    return(invisible(x))
+  }
+
+  cli::cli_h1("Diagnostics")
+  ess_sweeps <- paste(
+    .format_number(diagnostics$ess_sweeps), "of", diagnostics$sweeps, "sweeps"
+  )
+  ess_particles <- paste(
+    .format_number(diagnostics$ess_particles), "of",
+    diagnostics$distinct_particles, "distinct particles"
+  )
+  fields <- c(
+    "Sweeps" = "{diagnostics$sweeps}",
+    "Useful particles" = "{diagnostics$particles}",
+    "Distinct particles" = "{diagnostics$distinct_particles}",
+    "ESS sweeps" = "{ess_sweeps}",
+    "ESS particles" = "{ess_particles}"
+  )
+  cli::cli_dl(fields)
+
+  norm_constant <- vapply(
+    diagnostics[c(
+      "norm_constant_mean", "norm_constant_median", "norm_constant_sd",
+      "norm_constant_var", "norm_constant_range"
+    )],
+    .format_number,
+    character(1),
+    digits = 3
+  )
+  cli::cli_text("Normalizing constant:")
+  cli::cli_ul(c(
+    "Mean: {norm_constant[1]}",
+    "Median: {norm_constant[2]}",
+    "Standard deviation: {norm_constant[3]}",
+    "Variance: {norm_constant[4]}",
+    "Range: {norm_constant[5]}"
+  ))
+
+  if (length(attr(x, "dropped")) > 0) {
+    cli::cli_dl(c("Not summarised" = "{.val {attr(x, 'dropped')}}"))
+  }
+
+  invisible(x)
 }

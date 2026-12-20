@@ -36,6 +36,7 @@ Imports:
     bnpsd,
     rlang,
     phangorn,
+    posterior,
     purrr,
     tibble,
     dplyr,
